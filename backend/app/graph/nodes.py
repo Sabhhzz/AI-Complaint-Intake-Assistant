@@ -1,0 +1,244 @@
+from app.graph.state import GraphState
+from app.graph.llm import call_json, extraction_llm, reasoning_llm
+from app.models.schemas import ComplaintForm, RiskAssessment, CompletenessCheck
+
+FORM_FIELDS = list(ComplaintForm.model_fields.keys())
+
+# Fields that must be filled before a complaint record is considered
+# actionable/submittable. Kept separate from FORM_FIELDS since a few fields
+# (e.g. manufacturing_date) are nice-to-have but not blocking.
+CRITICAL_FIELDS = [
+    "customer_name",
+    "product_name",
+    "batch_lot_number",
+    "quantity_affected",
+    "complaint_type",
+    "complaint_description",
+]
+
+
+# ---------------------------------------------------------------------------
+# 1. INTENT CLASSIFICATION
+# ---------------------------------------------------------------------------
+def classify_intent(state: GraphState) -> GraphState:
+    if state.get("has_document"):
+        state["intent"] = "document"
+        return state
+
+    current_form = state["current_form"]
+    is_empty = all(getattr(current_form, f) is None for f in FORM_FIELDS)
+
+    system = (
+        "You are an intent classifier for a pharmaceutical complaint intake assistant. "
+        "Classify the user's message into exactly one of: "
+        "'new_complaint' (describing a brand new complaint from scratch), "
+        "'edit' (correcting or adding to a complaint that is already partially filled in), "
+        "'chit_chat' (greeting, question, anything not about complaint data). "
+        f"Context: the form currently {'is EMPTY' if is_empty else 'is ALREADY PARTIALLY FILLED'}. "
+        "If the form is empty, a complaint description should almost always be 'new_complaint'. "
+        "If the form already has data and the message is a short correction "
+        "(e.g. mentions just a batch number, quantity, date), classify as 'edit'."
+    )
+    user = f"Message: {state['message']}\n\nReturn JSON: {{\"intent\": \"new_complaint\" | \"edit\" | \"chit_chat\"}}"
+
+    result = call_json(extraction_llm, system, user)
+    state["intent"] = result.get("intent", "new_complaint")
+    return state
+
+
+# ---------------------------------------------------------------------------
+# 2a. EXTRACT NEW COMPLAINT (full extraction, from prompt OR document text)
+# ---------------------------------------------------------------------------
+def extract_new(state: GraphState) -> GraphState:
+    source_text = state.get("document_text") or state["message"]
+
+    system = f"""You are extracting structured data from a pharmaceutical customer complaint.
+Extract values for these fields ONLY if explicitly present or strongly implied in the text.
+Leave a field as null if not mentioned - do NOT guess or invent data.
+
+Fields:
+- complaint_source (e.g. "Pharmacy", "Distributor", "Hospital", "Direct Customer")
+- customer_name
+- product_name
+- product_strength_grade (e.g. "500mg", "IP/BP")
+- batch_lot_number
+- manufacturing_date (format YYYY-MM-DD if determinable, else raw text)
+- expiry_date (format YYYY-MM-DD if determinable, else raw text)
+- quantity_affected (ALWAYS a string including units, e.g. "48 capsules", "50 kg" - never a bare number)
+- complaint_type (e.g. "Quality Defect", "Packaging Issue", "Adverse Event")
+- complaint_date (today's context date if not stated, else as mentioned)
+- complaint_description (a clean 1-2 sentence summary of what went wrong)
+- initial_severity: one of "Critical" | "Major" | "Minor" (your best initial read)
+- priority: one of "High" | "Medium" | "Low"
+
+Return a flat JSON object with exactly these keys."""
+
+    user = f"Complaint text:\n{source_text}\n\nReturn the JSON object."
+    extracted = call_json(extraction_llm, system, user)
+    state["extracted_fields"] = extracted
+    return state
+
+
+# ---------------------------------------------------------------------------
+# 2b. EXTRACT EDIT (diff-only - returns ONLY fields the user is changing)
+# ---------------------------------------------------------------------------
+def extract_edit(state: GraphState) -> GraphState:
+    current_form = state["current_form"]
+    current_json = current_form.model_dump()
+
+    system = f"""You are updating an existing pharmaceutical complaint record based on a
+short follow-up message from the user. The current record already has these values:
+
+{current_json}
+
+The user's message contains a CORRECTION or ADDITION to specific field(s) only.
+
+CRITICAL RULES:
+- Return ONLY the fields that the message explicitly changes or adds.
+- Do NOT return fields that are unchanged - omit them entirely from your JSON.
+- Do NOT re-derive or repeat fields not mentioned in the message.
+- ALL field values must be strings, including numeric ones like quantity_affected -
+  e.g. write "48 capsules" not 48. Never return a bare number.
+- Valid field names: {FORM_FIELDS}
+
+Return a JSON object containing ONLY the changed field(s) and their new values."""
+
+    user = f"User message: {state['message']}\n\nReturn the JSON object with only changed fields."
+    extracted = call_json(extraction_llm, system, user)
+
+    # safety net: drop any keys the model hallucinated that aren't real fields
+    extracted = {k: v for k, v in extracted.items() if k in FORM_FIELDS}
+    state["extracted_fields"] = extracted
+    return state
+
+
+# ---------------------------------------------------------------------------
+# 3. MERGE - shallow merge extracted fields onto current form (edit-safe)
+# ---------------------------------------------------------------------------
+def merge_state(state: GraphState) -> GraphState:
+    current = state["current_form"].model_dump()
+    new_fields = state.get("extracted_fields", {})
+
+    for key, value in new_fields.items():
+        # only overwrite if the new value is non-null/non-empty -
+        # never let a null from extraction blank out an existing field
+        if value not in (None, "", "null"):
+            # defensive coercion: LLMs sometimes return a bare number
+            # (e.g. 48 instead of "48 capsules") even when the prompt
+            # asks for a string. Stringify anything headed into a text
+            # field so a type slip never crashes the pipeline.
+            current[key] = str(value) if not isinstance(value, str) else value
+
+    state["updated_form"] = ComplaintForm(**current)
+    return state
+
+
+# ---------------------------------------------------------------------------
+# 4. RISK ASSESSMENT - reasons over the FULL merged state every time
+# ---------------------------------------------------------------------------
+def risk_assessment(state: GraphState) -> GraphState:
+    form = state["updated_form"].model_dump()
+
+    system = """You are a pharmaceutical QA risk assessment copilot. Given a customer
+complaint record, reason about it like an experienced QA investigator.
+
+Return JSON with:
+- ai_severity: "Critical" | "Major" | "Minor"
+- next_action: one short concrete action (e.g. "Route to QA investigation and issue replacement")
+- reasoning: 1-2 sentence justification referencing the specific complaint details
+- suggested_root_cause: a plausible root cause category (e.g. "Storage/transport temperature excursion", "Manufacturing process deviation", "Packaging line defect")
+- capa_recommendation: one short corrective/preventive action suggestion
+
+Base your severity on real pharma risk logic: patient safety impact, whether it's a
+contamination/mix-up/potency issue (higher risk) vs cosmetic/packaging issue (lower risk)."""
+
+    user = f"Complaint record:\n{form}\n\nReturn the JSON object."
+    result = call_json(reasoning_llm, system, user)
+
+    state["updated_risk"] = RiskAssessment(
+        ai_severity=result.get("ai_severity"),
+        next_action=result.get("next_action"),
+        reasoning=result.get("reasoning"),
+        suggested_root_cause=result.get("suggested_root_cause"),
+        capa_recommendation=result.get("capa_recommendation"),
+    )
+    return state
+
+
+# ---------------------------------------------------------------------------
+# 5. COMPLETENESS CHECK - bonus feature, runs after risk assessment
+# ---------------------------------------------------------------------------
+def completeness_check(state: GraphState) -> GraphState:
+    form = state["updated_form"].model_dump()
+
+    # Deterministic null-check in plain Python first - this is the part that
+    # actually needs to be reliable, so it shouldn't depend on an LLM call
+    # potentially miscounting or hallucinating field names.
+    missing = [f for f in CRITICAL_FIELDS if not form.get(f)]
+
+    # LLM call only for the part that genuinely needs reasoning: flagging
+    # logical inconsistencies (e.g. expiry_date before manufacturing_date)
+    # that a plain null-check can't catch.
+    system = """You are reviewing a pharmaceutical complaint record for logical
+consistency issues ONLY (not missing fields - that's handled separately).
+
+Look for problems like:
+- expiry_date earlier than manufacturing_date
+- complaint_date earlier than manufacturing_date
+- any other date/logic inconsistency evident in the record
+
+If you find an issue, return JSON: {"inconsistency_note": "<short description>"}
+If everything looks logically consistent (or there isn't enough data to tell),
+return JSON: {"inconsistency_note": null}"""
+
+    user = f"Complaint record:\n{form}\n\nReturn the JSON object."
+    result = call_json(extraction_llm, system, user)
+    inconsistency_note = result.get("inconsistency_note")
+
+    is_complete = (len(missing) == 0) and not inconsistency_note
+
+    note = inconsistency_note
+    if missing and not note:
+        note = None  # missing_fields list already conveys this; keep note for inconsistencies only
+
+    state["completeness"] = CompletenessCheck(
+        is_complete=is_complete,
+        missing_fields=missing,
+        note=note,
+    )
+    return state
+
+
+# ---------------------------------------------------------------------------
+# 6. CHIT CHAT (no form changes)
+# ---------------------------------------------------------------------------
+def chit_chat(state: GraphState) -> GraphState:
+    system = "You are AIVOA Copilot, a helpful assistant for a pharma complaint intake form. Be brief and friendly."
+    resp = extraction_llm.invoke([("system", system), ("human", state["message"])])
+    state["assistant_reply"] = resp.content.strip()
+    state["updated_form"] = state["current_form"]
+    state["updated_risk"] = state["current_risk"]
+    state["completeness"] = CompletenessCheck(is_complete=True, missing_fields=[], note=None)
+    return state
+
+
+# ---------------------------------------------------------------------------
+# 7. FINAL REPLY (for new_complaint / edit / document paths)
+# ---------------------------------------------------------------------------
+def generate_reply(state: GraphState) -> GraphState:
+    intent = state["intent"]
+    if intent == "new_complaint":
+        state["assistant_reply"] = "Got it — I've logged the complaint and filled in the form based on what you shared. I've also run an initial risk assessment on the right."
+    elif intent == "edit":
+        changed = list(state.get("extracted_fields", {}).keys())
+        changed_str = ", ".join(changed) if changed else "the details"
+        state["assistant_reply"] = f"Updated {changed_str} on the form. Risk assessment has been re-evaluated with the new information."
+    elif intent == "document":
+        state["assistant_reply"] = "I've extracted the complaint details from your document and populated the form, along with an initial risk assessment."
+
+    completeness = state.get("completeness")
+    if completeness and not completeness.is_complete and completeness.missing_fields:
+        pretty = ", ".join(f.replace("_", " ") for f in completeness.missing_fields)
+        state["assistant_reply"] += f" Still missing: {pretty}."
+
+    return state

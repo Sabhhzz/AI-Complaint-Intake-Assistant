@@ -1,0 +1,35 @@
+From: qc.head@citypharmadistributors.example
+To: complaints@medchempharma.example
+Subject: URGENT - Complaint regarding Paracetamol Tablets IP 650mg - Batch PCT250918K
+Date: Wed, 09 Sep 2026 11:22:00 +0530
+
+Dear Quality Assurance Team,
+
+We are writing to formally report a customer complaint received at our City Pharma
+Distributors warehouse regarding the following product:
+
+Product Name: Paracetamol Tablets IP
+Strength: 650mg
+Batch/Lot Number: PCT250918K
+Manufacturing Date: 18-Sep-2025
+Expiry Date: 17-Sep-2027
+Pack Size: 10x10 blister strips per box
+
+On 08-Sep-2026, a retail pharmacy customer (Wellness Care Pharmacy, Chennai) returned
+2 boxes (200 tablets total) after noticing that several tablets in multiple strips were
+chipped and had visible cracks along the edges. Tablet hardness appeared inconsistent
+across the batch upon our internal spot check. No foreign matter or discoloration was
+observed. The customer has requested a full replacement and has withheld the remaining
+stock of this batch (approximately 40 boxes) pending our investigation.
+
+We are treating this as a packaging/physical integrity issue and request that your QA
+team investigate the compression and coating parameters for this batch at the earliest,
+along with a root cause assessment and CAPA.
+
+Affected Quantity: 200 tablets (2 boxes) confirmed defective; 40 boxes on hold pending review.
+
+Please treat this as high priority given the volume of stock currently on hold.
+
+Regards,
+Quality Control Head
+City Pharma Distributors
