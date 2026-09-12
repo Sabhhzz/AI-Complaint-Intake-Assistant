@@ -61,6 +61,16 @@ class RiskAssessment(BaseModel):
     reasoning: Optional[str] = None
     suggested_root_cause: Optional[str] = None
     capa_recommendation: Optional[str] = None
+    summary: Optional[str] = None
+
+
+class DuplicateCheck(BaseModel):
+    """Bonus feature - flags whether this product+batch combination matches
+    an already-SAVED complaint record. Deterministic DB lookup, no LLM call."""
+    is_duplicate: bool = False
+    matched_complaint_id: Optional[int] = None
+    matched_date: Optional[str] = None
+    note: Optional[str] = None
 
 
 class CompletenessCheck(BaseModel):
@@ -83,7 +93,8 @@ class ChatResponse(BaseModel):
     updated_form: ComplaintForm
     updated_risk: RiskAssessment
     completeness: CompletenessCheck
-    intent: str  # "new_complaint" | "edit" | "document" | "chit_chat"
+    duplicate: DuplicateCheck
+    intent: str
 
 
 class DocumentExtractRequest(BaseModel):

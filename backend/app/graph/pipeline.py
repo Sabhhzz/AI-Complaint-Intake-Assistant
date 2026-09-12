@@ -2,7 +2,7 @@ from langgraph.graph import StateGraph, END
 from app.graph.state import GraphState
 from app.graph.nodes import (
     classify_intent, extract_new, extract_edit, merge_state,
-    risk_assessment, completeness_check, chit_chat, generate_reply,
+    check_duplicates, risk_assessment, completeness_check, chit_chat, generate_reply,
 )
 
 
@@ -23,6 +23,7 @@ def build_graph():
     graph.add_node("extract_new", extract_new)
     graph.add_node("extract_edit", extract_edit)
     graph.add_node("merge_state", merge_state)
+    graph.add_node("check_duplicates", check_duplicates)
     graph.add_node("risk_assessment", risk_assessment)
     graph.add_node("completeness_check", completeness_check)
     graph.add_node("chit_chat", chit_chat)
@@ -42,7 +43,8 @@ def build_graph():
 
     graph.add_edge("extract_new", "merge_state")
     graph.add_edge("extract_edit", "merge_state")
-    graph.add_edge("merge_state", "risk_assessment")
+    graph.add_edge("merge_state", "check_duplicates")
+    graph.add_edge("check_duplicates", "risk_assessment")
     graph.add_edge("risk_assessment", "completeness_check")
     graph.add_edge("completeness_check", "generate_reply")
     graph.add_edge("generate_reply", END)

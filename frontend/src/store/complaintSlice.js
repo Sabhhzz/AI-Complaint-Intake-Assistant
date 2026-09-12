@@ -22,6 +22,7 @@ const emptyRisk = {
   reasoning: null,
   suggested_root_cause: null,
   capa_recommendation: null,
+  summary: null,
 };
 
 const emptyCompleteness = {
@@ -30,10 +31,18 @@ const emptyCompleteness = {
   note: null,
 };
 
+const emptyDuplicate = {
+  is_duplicate: false,
+  matched_complaint_id: null,
+  matched_date: null,
+  note: null,
+};
+
 const initialState = {
   form: emptyForm,
   risk: emptyRisk,
   completeness: emptyCompleteness,
+  duplicate: emptyDuplicate,
   messages: [
     {
       role: "assistant",
@@ -56,11 +65,12 @@ const complaintSlice = createSlice({
       state.progressPercent = action.payload;
     },
     applyResponse(state, action) {
-      const { updated_form, updated_risk, completeness, assistant_reply } =
+      const { updated_form, updated_risk, completeness, duplicate, assistant_reply } =
         action.payload;
       state.form = updated_form;
       state.risk = updated_risk;
       state.completeness = completeness || emptyCompleteness;
+      state.duplicate = duplicate || emptyDuplicate;
       state.messages.push({ role: "assistant", text: assistant_reply });
       state.isLoading = false;
       state.progressPercent = 100;
@@ -80,6 +90,7 @@ const complaintSlice = createSlice({
       state.form = emptyForm;
       state.risk = emptyRisk;
       state.completeness = emptyCompleteness;
+      state.duplicate = emptyDuplicate;
       state.messages = initialState.messages;
       state.progressPercent = 0;
     },

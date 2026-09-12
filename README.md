@@ -119,6 +119,21 @@ Visit http://localhost:5173
    are still needed, and the assistant's chat reply appends a "Still missing: ..."
    note.
 
+5. **Complaint Summary (bonus)** — look at the top of the AI Risk Assessment
+   card, right below the severity badge. Every complaint now gets an
+   auto-generated 1-2 sentence plain-English summary suitable for a QA log
+   entry, generated alongside the rest of the risk assessment.
+
+6. **Duplicate Complaint Detection (bonus)** — after saving a complaint (e.g.
+   Amoxicillin, batch BMX24602), reset the form and log the exact same
+   product + batch number again. A red "⚠ Possible duplicate" card appears
+   above the completeness card, naming the specific record it matches
+   (record ID + date), and the assistant's chat reply includes an inline
+   warning. Matching is a deterministic database lookup on product name +
+   batch/lot number against previously _saved_ complaints — it deliberately
+   does not fire against in-progress/unsaved drafts, so editing a fresh
+   complaint never falsely flags itself.
+
 ## Project structure
 
 ```
@@ -130,7 +145,7 @@ aivoa/
 │   │   ├── graph/
 │   │   │   ├── state.py          LangGraph state schema
 │   │   │   ├── llm.py            Groq client + JSON-mode helper
-│   │   │   ├── nodes.py          All graph nodes (classify/extract/merge/risk/completeness)
+│   │   │   ├── nodes.py          All graph nodes (classify/extract/merge/duplicate-check/risk/completeness)
 │   │   │   └── pipeline.py       Graph wiring + conditional routing
 │   │   ├── models/
 │   │   │   ├── schemas.py        Pydantic request/response contracts
@@ -170,6 +185,19 @@ aivoa/
   severity judgment), so it uses the larger model. (Originally the brief called for
   a similar gemma2-9b-it / llama-3.3-70b-versatile split — the substitution keeps the
   same design intent, just on models Groq still serves.)
+- **Why is Duplicate Detection a plain DB query instead of an LLM call?** The
+  match criteria (same product + same batch/lot number) is exact and
+  structured — there's no ambiguity for an LLM to resolve, so a deterministic
+  SQL lookup is faster, cheaper, and more reliable than paying for an LLM
+  call on every turn. It only runs once both fields are populated, and only
+  checks against records that have actually been saved (not the in-progress
+  draft), so correcting a typo mid-conversation never triggers a false
+  positive against yourself.
+- **Why generate the Complaint Summary in the same LLM call as risk
+  assessment, instead of a separate node?** Both tasks read the exact same
+  input (the full merged complaint record) and are cheap, single-pass
+  reasoning tasks — bundling them into one call avoids a redundant round
+  trip to Groq for what is effectively the same context.
 
 ## Known limitations (by design, given scope)
 

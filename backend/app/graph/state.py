@@ -1,5 +1,5 @@
 from typing import TypedDict, Optional
-from app.models.schemas import ComplaintForm, RiskAssessment, CompletenessCheck
+from app.models.schemas import ComplaintForm, RiskAssessment, CompletenessCheck, DuplicateCheck
 
 
 class GraphState(TypedDict, total=False):
@@ -14,6 +14,7 @@ class GraphState(TypedDict, total=False):
 
     extracted_fields: dict           # raw dict of fields the LLM extracted this turn
     updated_form: ComplaintForm      # after merge
+    duplicate: DuplicateCheck        # after check_duplicates
     updated_risk: RiskAssessment     # after risk reasoning
     completeness: CompletenessCheck  # after completeness_check
 

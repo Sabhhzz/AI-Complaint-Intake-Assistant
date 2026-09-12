@@ -1,6 +1,8 @@
 from app.graph.state import GraphState
 from app.graph.llm import call_json, extraction_llm, reasoning_llm
-from app.models.schemas import ComplaintForm, RiskAssessment, CompletenessCheck
+from app.models.schemas import ComplaintForm, RiskAssessment, CompletenessCheck, DuplicateCheck
+from app.db import SessionLocal
+from app.models.db_models import ComplaintRecord
 
 FORM_FIELDS = list(ComplaintForm.model_fields.keys())
 
@@ -134,6 +136,48 @@ def merge_state(state: GraphState) -> GraphState:
 
 
 # ---------------------------------------------------------------------------
+# 3b. DUPLICATE CHECK - deterministic DB lookup against SAVED complaints,
+# matched on product_name + batch_lot_number. Runs after merge_state so it
+# sees the fully merged record (works for new_complaint, edit, and document
+# paths alike).
+# ---------------------------------------------------------------------------
+def check_duplicates(state: GraphState) -> GraphState:
+    form = state["updated_form"]
+
+    if not form.product_name or not form.batch_lot_number:
+        state["duplicate"] = DuplicateCheck(is_duplicate=False)
+        return state
+
+    db = SessionLocal()
+    try:
+        match = (
+            db.query(ComplaintRecord)
+            .filter(ComplaintRecord.product_name.ilike(form.product_name))
+            .filter(ComplaintRecord.batch_lot_number.ilike(form.batch_lot_number))
+            .order_by(ComplaintRecord.id.desc())
+            .first()
+        )
+
+        if match:
+            matched_date_str = str(match.created_at)[:10] if match.created_at else "an earlier date"
+            state["duplicate"] = DuplicateCheck(
+                is_duplicate=True,
+                matched_complaint_id=match.id,
+                matched_date=str(match.created_at) if match.created_at else None,
+                note=(
+                    f"A complaint for {form.product_name} (batch {form.batch_lot_number}) "
+                    f"was already logged on {matched_date_str} (record #{match.id})."
+                ),
+            )
+        else:
+            state["duplicate"] = DuplicateCheck(is_duplicate=False)
+    finally:
+        db.close()
+
+    return state
+
+
+# ---------------------------------------------------------------------------
 # 4. RISK ASSESSMENT - reasons over the FULL merged state every time
 # ---------------------------------------------------------------------------
 def risk_assessment(state: GraphState) -> GraphState:
@@ -148,6 +192,7 @@ Return JSON with:
 - reasoning: 1-2 sentence justification referencing the specific complaint details
 - suggested_root_cause: a plausible root cause category (e.g. "Storage/transport temperature excursion", "Manufacturing process deviation", "Packaging line defect")
 - capa_recommendation: one short corrective/preventive action suggestion
+- summary: a 1-2 sentence plain-English summary of the complaint suitable for a QA log entry, written for someone who hasn't read the raw complaint record
 
 Base your severity on real pharma risk logic: patient safety impact, whether it's a
 contamination/mix-up/potency issue (higher risk) vs cosmetic/packaging issue (lower risk)."""
@@ -161,6 +206,7 @@ contamination/mix-up/potency issue (higher risk) vs cosmetic/packaging issue (lo
         reasoning=result.get("reasoning"),
         suggested_root_cause=result.get("suggested_root_cause"),
         capa_recommendation=result.get("capa_recommendation"),
+        summary=result.get("summary"),
     )
     return state
 
@@ -219,6 +265,7 @@ def chit_chat(state: GraphState) -> GraphState:
     state["updated_form"] = state["current_form"]
     state["updated_risk"] = state["current_risk"]
     state["completeness"] = CompletenessCheck(is_complete=True, missing_fields=[], note=None)
+    state["duplicate"] = DuplicateCheck(is_duplicate=False)
     return state
 
 
@@ -235,6 +282,10 @@ def generate_reply(state: GraphState) -> GraphState:
         state["assistant_reply"] = f"Updated {changed_str} on the form. Risk assessment has been re-evaluated with the new information."
     elif intent == "document":
         state["assistant_reply"] = "I've extracted the complaint details from your document and populated the form, along with an initial risk assessment."
+
+    duplicate = state.get("duplicate")
+    if duplicate and duplicate.is_duplicate:
+        state["assistant_reply"] += f" ⚠️ {duplicate.note}"
 
     completeness = state.get("completeness")
     if completeness and not completeness.is_complete and completeness.missing_fields:

@@ -22,5 +22,6 @@ def chat(req: ChatRequest):
         updated_form=result["updated_form"],
         updated_risk=result["updated_risk"],
         completeness=result["completeness"],
+        duplicate=result["duplicate"],
         intent=result["intent"],
     )

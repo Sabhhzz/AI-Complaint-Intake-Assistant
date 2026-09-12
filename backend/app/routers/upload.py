@@ -30,9 +30,10 @@ async def upload_document(
     result = complaint_graph.invoke(initial_state)
 
     return ChatResponse(
-    assistant_reply=result["assistant_reply"],
-    updated_form=result["updated_form"],
-    updated_risk=result["updated_risk"],
-    completeness=result["completeness"],   # ← add this line
-    intent=result["intent"],
-)
+        assistant_reply=result["assistant_reply"],
+        updated_form=result["updated_form"],
+        updated_risk=result["updated_risk"],
+        completeness=result["completeness"],
+        duplicate=result["duplicate"],
+        intent=result["intent"],
+    )

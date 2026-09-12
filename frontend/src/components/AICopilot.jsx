@@ -27,7 +27,10 @@ function CompletenessCard({ completeness, fieldLabels }) {
   const { is_complete, missing_fields = [], note } = completeness || {};
 
   // Don't render anything until the AI has actually run once
-  if (!completeness || (is_complete === undefined && missing_fields.length === 0 && !note)) {
+  if (
+    !completeness ||
+    (is_complete === undefined && missing_fields.length === 0 && !note)
+  ) {
     return null;
   }
 
@@ -63,8 +66,41 @@ function CompletenessCard({ completeness, fieldLabels }) {
   );
 }
 
+function DuplicateWarningCard({ duplicate }) {
+  if (!duplicate?.is_duplicate) return null;
+
+  return (
+    <div
+      style={{
+        border: "1px solid #fecaca",
+        borderRadius: 10,
+        padding: 14,
+        background: "#fef2f2",
+        marginBottom: 12,
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          marginBottom: 4,
+        }}
+      >
+        <span style={{ fontSize: 13, fontWeight: 700, color: "#b91c1c" }}>
+          ⚠ Possible duplicate
+        </span>
+      </div>
+      <p style={{ fontSize: 12.5, color: "#991b1b", margin: 0 }}>
+        {duplicate.note}
+      </p>
+    </div>
+  );
+}
+
 export default function AICopilot() {
-  const { form, risk, messages, isLoading, completeness } = useSelector((s) => s.complaint);
+  const { form, risk, messages, isLoading, completeness, duplicate } =
+    useSelector((s) => s.complaint);
   const dispatch = useDispatch();
   const [input, setInput] = useState("");
   const [dragOver, setDragOver] = useState(false);
@@ -109,9 +145,16 @@ export default function AICopilot() {
       }}
     >
       {/* Header */}
-      <div style={{ padding: "18px 22px 14px", borderBottom: "1px solid var(--border)" }}>
+      <div
+        style={{
+          padding: "18px 22px 14px",
+          borderBottom: "1px solid var(--border)",
+        }}
+      >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 15.5, fontWeight: 700 }}>AI Complaint Intake Assistant</span>
+          <span style={{ fontSize: 15.5, fontWeight: 700 }}>
+            AI Complaint Intake Assistant
+          </span>
           <span
             style={{
               fontSize: 10,
@@ -131,7 +174,10 @@ export default function AICopilot() {
       {/* Upload dropzone */}
       <div style={{ padding: "16px 22px 0" }}>
         <div
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(e) => {
             e.preventDefault();
@@ -152,8 +198,13 @@ export default function AICopilot() {
           <div style={{ fontSize: 13.5, color: "var(--text)" }}>
             Drag &amp; drop complaint document here
           </div>
-          <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 3 }}>
-            or <span style={{ color: "var(--accent)", fontWeight: 600 }}>click to browse</span>
+          <div
+            style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 3 }}
+          >
+            or{" "}
+            <span style={{ color: "var(--accent)", fontWeight: 600 }}>
+              click to browse
+            </span>
           </div>
           <input
             ref={fileInputRef}
@@ -163,18 +214,42 @@ export default function AICopilot() {
             onChange={(e) => handleFile(e.target.files[0])}
           />
         </div>
-        <div style={{ fontSize: 11.5, color: "var(--text-faint)", marginTop: 8, textAlign: "center" }}>
+        <div
+          style={{
+            fontSize: 11.5,
+            color: "var(--text-faint)",
+            marginTop: 8,
+            textAlign: "center",
+          }}
+        >
           Supported: PDF, DOCX, TXT, EML &middot; Max 10MB
         </div>
       </div>
 
       {isLoading && (
         <div style={{ padding: "12px 22px 0" }}>
-          <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-muted)", marginBottom: 5 }}>
+          <div
+            style={{
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: "var(--text-muted)",
+              marginBottom: 5,
+            }}
+          >
             PROCESSING...
           </div>
-          <div style={{ height: 4, background: "var(--accent-soft)", borderRadius: 2, overflow: "hidden" }}>
-            <div className="progress-bar" style={{ height: "100%", background: "var(--accent)" }} />
+          <div
+            style={{
+              height: 4,
+              background: "var(--accent-soft)",
+              borderRadius: 2,
+              overflow: "hidden",
+            }}
+          >
+            <div
+              className="progress-bar"
+              style={{ height: "100%", background: "var(--accent)" }}
+            />
           </div>
         </div>
       )}
@@ -190,8 +265,21 @@ export default function AICopilot() {
               background: "#fafbfc",
             }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: 8,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: "var(--text-muted)",
+                }}
+              >
                 AI RISK ASSESSMENT
               </span>
               <span
@@ -204,13 +292,31 @@ export default function AICopilot() {
                 {risk.ai_severity}
               </span>
             </div>
+            {risk.summary && (
+              <div
+                style={{
+                  fontSize: 13,
+                  marginBottom: 8,
+                  fontStyle: "italic",
+                  color: "var(--text)",
+                }}
+              >
+                {risk.summary}
+              </div>
+            )}
             {risk.next_action && (
               <div style={{ fontSize: 13, marginBottom: 6 }}>
                 <strong>Next action:</strong> {risk.next_action}
               </div>
             )}
             {risk.reasoning && (
-              <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginBottom: 6 }}>
+              <div
+                style={{
+                  fontSize: 12.5,
+                  color: "var(--text-muted)",
+                  marginBottom: 6,
+                }}
+              >
                 {risk.reasoning}
               </div>
             )}
@@ -220,7 +326,13 @@ export default function AICopilot() {
               </div>
             )}
             {risk.capa_recommendation && (
-              <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 4 }}>
+              <div
+                style={{
+                  fontSize: 12.5,
+                  color: "var(--text-muted)",
+                  marginTop: 4,
+                }}
+              >
                 <strong>CAPA suggestion:</strong> {risk.capa_recommendation}
               </div>
             )}
@@ -228,16 +340,27 @@ export default function AICopilot() {
         </div>
       )}
 
-      {/* Completeness checklist card - sits right below the risk assessment card */}
+      {/* Duplicate warning + completeness checklist cards - sit right below the risk assessment card */}
       {risk.ai_severity && (
         <div style={{ padding: "16px 22px 0" }}>
-          <CompletenessCard completeness={completeness} fieldLabels={FIELD_LABELS} />
+          <DuplicateWarningCard duplicate={duplicate} />
+          <CompletenessCard
+            completeness={completeness}
+            fieldLabels={FIELD_LABELS}
+          />
         </div>
       )}
 
       {/* Chat log */}
       <div style={{ flex: 1, overflowY: "auto", padding: "16px 22px" }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 10 }}>
+        <div
+          style={{
+            fontSize: 12,
+            fontWeight: 700,
+            color: "var(--text-muted)",
+            marginBottom: 10,
+          }}
+        >
           AI ASSISTANT
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -262,7 +385,9 @@ export default function AICopilot() {
       </div>
 
       {/* Input */}
-      <div style={{ padding: "14px 22px", borderTop: "1px solid var(--border)" }}>
+      <div
+        style={{ padding: "14px 22px", borderTop: "1px solid var(--border)" }}
+      >
         <div style={{ display: "flex", gap: 8 }}>
           <input
             value={input}
@@ -299,7 +424,14 @@ export default function AICopilot() {
             ➤
           </button>
         </div>
-        <div style={{ fontSize: 10.5, color: "var(--text-faint)", marginTop: 6, textAlign: "center" }}>
+        <div
+          style={{
+            fontSize: 10.5,
+            color: "var(--text-faint)",
+            marginTop: 6,
+            textAlign: "center",
+          }}
+        >
           AI responses may contain errors. Please verify information.
         </div>
       </div>
