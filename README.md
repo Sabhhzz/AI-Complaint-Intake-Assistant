@@ -14,7 +14,7 @@ An AI copilot for pharmaceutical (API and FDF) customer complaint intake. Descri
 
 > The backend runs on a free tier and sleeps when idle, so the **first request can take about a minute** to wake it up. After that, responses are fast.
 
-![App screenshot](docs/screenshot.png)
+![App screenshot](screenshot.png)
 
 ---
 
