@@ -280,6 +280,7 @@ def _keep_state(state: GraphState) -> GraphState:
     """Non-complaint turns never touch the form or risk assessment."""
     state["updated_form"] = state["current_form"]
     state["updated_risk"] = state["current_risk"]
+    state["completeness"] = state.get("completeness") or CompletenessCheck()
     return state
 
 
