@@ -46,21 +46,26 @@ def classify_intent(state: GraphState) -> GraphState:
     system = (
         "You are an intent classifier for a pharmaceutical complaint intake assistant. "
         "Classify the user's message into exactly one of: "
-        "'new_complaint' (describing a brand new complaint from scratch), "
-        "'edit' (correcting or adding to a complaint that is already partially filled in), "
-        "'chit_chat' (greeting, question, anything not about complaint data). "
+        "'new_complaint' (describing a brand new customer complaint about a pharmaceutical product), "
+        "'edit' (correcting or adding complaint details to a record that is already partially filled in), "
+        "'chit_chat' (ONLY a greeting, thanks, or a question about how to use this assistant or the form), "
+        "'off_topic' (ANYTHING else: general knowledge, recipes, coding, math, news, personal advice, "
+        "jokes, or any request unrelated to pharmaceutical complaints). "
         f"Context: the form currently {'is EMPTY' if is_empty else 'is ALREADY PARTIALLY FILLED'}. "
-        "If the form is empty, a complaint description should almost always be 'new_complaint'. "
-        "If the form already has data and the message is a short correction "
-        "(e.g. mentions just a batch number, quantity, date), classify as 'edit'."
+        "Only choose 'edit' if the message actually contains complaint details to change "
+        "(batch number, quantity, dates, product, customer, etc). "
+        "When unsure whether a message is about a complaint, choose 'off_topic'."
     )
-    user = f"Message: {state['message']}\n\nReturn JSON: {{\"intent\": \"new_complaint\" | \"edit\" | \"chit_chat\"}}"
+    user = (
+        f"Message: {state['message']}\n\n"
+        'Return JSON: {"intent": "new_complaint" | "edit" | "chit_chat" | "off_topic"}'
+    )
 
     result = call_json(extraction_llm, system, user)
-    state["intent"] = result.get("intent", "new_complaint")
+    intent = result.get("intent")
+    # fail closed: anything unrecognised is off-topic, never treated as a complaint
+    state["intent"] = intent if intent in VALID_INTENTS else "off_topic"
     return state
-
-
 # ---------------------------------------------------------------------------
 # 2a. EXTRACT NEW COMPLAINT (full extraction, from prompt OR document text)
 # ---------------------------------------------------------------------------
@@ -271,15 +276,47 @@ return JSON: {"inconsistency_note": null}"""
 # ---------------------------------------------------------------------------
 # 6. CHIT CHAT (no form changes)
 # ---------------------------------------------------------------------------
-def chit_chat(state: GraphState) -> GraphState:
-    system = "You are AIVOA Copilot, a helpful assistant for a pharma complaint intake form. Be brief and friendly."
-    resp = extraction_llm.invoke([("system", system), ("human", state["message"])])
-    state["assistant_reply"] = resp.content.strip()
+def _keep_state(state: GraphState) -> GraphState:
+    """Non-complaint turns never touch the form or risk assessment."""
     state["updated_form"] = state["current_form"]
     state["updated_risk"] = state["current_risk"]
-    state["completeness"] = CompletenessCheck(is_complete=True, missing_fields=[], note=None)
-    state["duplicate"] = DuplicateCheck(is_duplicate=False)
     return state
+
+
+def chit_chat(state: GraphState) -> GraphState:
+    system = (
+        "You are AIVOA Copilot, an assistant that ONLY helps log and edit pharmaceutical "
+        "customer complaints in this form. You may greet the user, thank them, and explain how "
+        "to use this tool (type a complaint, upload a PDF/email, or say what to change). "
+        "If the user asks for ANYTHING else, reply exactly: " + OFF_TOPIC_REPLY + " "
+        "Never answer general knowledge, recipes, coding, or other unrelated questions. "
+        "Keep replies to 1-2 sentences."
+    )
+    resp = extraction_llm.invoke([("system", system), ("human", state["message"])])
+    state["assistant_reply"] = resp.content.strip()
+    return _keep_state(state)
+
+
+def off_topic(state: GraphState) -> GraphState:
+    # fixed refusal, no LLM call, so it can't be talked into answering
+    state["assistant_reply"] = OFF_TOPIC_REPLY
+    return _keep_state(state)
+
+
+def no_data(state: GraphState) -> GraphState:
+    # classifier thought it was a complaint, but extraction found nothing usable
+    if state.get("intent") == "edit":
+        state["assistant_reply"] = (
+            "I couldn't find any complaint field to update in that message. "
+            'Tell me what to change, e.g. "the batch number is BMX24602".'
+        )
+    else:
+        state["assistant_reply"] = (
+            "I couldn't find any complaint details in that. Please describe the complaint "
+            "(product, customer, issue) or upload a complaint document."
+        )
+    state["intent"] = "no_data"   # tells the frontend not to touch the form
+    return _keep_state(state)
 
 
 # ---------------------------------------------------------------------------
