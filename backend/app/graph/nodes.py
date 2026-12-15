@@ -5,6 +5,19 @@ from app.db import SessionLocal
 from app.models.db_models import ComplaintRecord
 
 FORM_FIELDS = list(ComplaintForm.model_fields.keys())
+VALID_INTENTS = {"new_complaint", "edit", "chit_chat", "off_topic"}
+
+OFF_TOPIC_REPLY = (
+    "I can only help with logging and editing pharmaceutical customer complaints. "
+    "Describe a complaint, upload a complaint document, or tell me what to change on the form."
+)
+
+# fields that prove a message really contained complaint data
+# (complaint_date/severity/priority are excluded: the model fills those in on its own)
+EVIDENCE_FIELDS = [
+    "customer_name", "product_name", "batch_lot_number",
+    "quantity_affected", "complaint_description",
+]
 
 # Fields that must be filled before a complaint record is considered
 # actionable/submittable. Kept separate from FORM_FIELDS since a few fields
