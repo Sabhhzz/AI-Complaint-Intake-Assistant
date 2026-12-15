@@ -65,11 +65,12 @@ const complaintSlice = createSlice({
       state.progressPercent = action.payload;
     },
     applyResponse(state, action) {
-      const { updated_form, updated_risk, assistant_reply, intent } = action.payload;
+      const { updated_form, updated_risk, completeness, assistant_reply, intent } = action.payload;
       // chit-chat, off-topic and "no data found" replies must never touch the form
       if (["new_complaint", "edit", "document"].includes(intent)) {
         state.form = updated_form;
         state.risk = updated_risk;
+        state.completeness = completeness || emptyCompleteness;
       }
       state.messages.push({ role: "assistant", text: assistant_reply });
       state.isLoading = false;
